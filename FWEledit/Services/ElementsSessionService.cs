@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace FWEledit
@@ -50,6 +52,14 @@ namespace FWEledit
                 }
 
                 if (context.ValidateUniqueIds != null && !context.ValidateUniqueIds())
+                {
+                    return false;
+                }
+                if (!ConfirmVersionConfigMatch(context.ListCollection))
+                {
+                    return false;
+                }
+                if (!ConfirmValidatorWarnings(context.ListCollection, context.LogError))
                 {
                     return false;
                 }
@@ -162,7 +172,7 @@ namespace FWEledit
                 }
 
                 listCollection.Save(tempPath);
-                if (!File.Exists(tempPath))
+                if (!VerifyTempElementsFile(listCollection, tempPath, logError))
                 {
                     return false;
                 }
@@ -174,8 +184,7 @@ namespace FWEledit
                     AssetManager.CopyLatestBackup(targetPath, "elements");
                 }
 
-                File.Copy(tempPath, targetPath, true);
-                File.Delete(tempPath);
+                ReplaceFileAtomically(tempPath, targetPath);
                 return true;
             }
             catch (Exception ex)
@@ -195,6 +204,127 @@ namespace FWEledit
                 { }
                 return false;
             }
+        }
+  
+        private static bool VerifyTempElementsFile(eListCollection listCollection, string tempPath, Action<string, Exception> logError)
+        {
+            try
+            {
+                if (!File.Exists(tempPath) || new FileInfo(tempPath).Length <= 4)
+                {
+                    return false;
+                }
+                using (FileStream fs = File.OpenRead(tempPath))
+                using (BinaryReader br = new BinaryReader(fs))
+                {
+                    short version = br.ReadInt16();
+                    short signature = br.ReadInt16();
+                    if (version != listCollection.Version || signature != listCollection.Signature)
+                    {
+                        if (logError != null)
+                        {
+                            logError("VerifyTempElementsFile header mismatch version "
+                                + version + "/" + listCollection.Version
+                                + " signature " + signature + "/" + listCollection.Signature, null);
+                        }
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (logError != null)
+                {
+                    logError("VerifyTempElementsFile(" + tempPath + ")", ex);
+                }
+                return false;
+            }
+        }
+
+        private static void ReplaceFileAtomically(string tempPath, string targetPath)
+        {
+            if (File.Exists(targetPath))
+            {
+                try
+                {
+                    File.Replace(tempPath, targetPath, null);
+                    return;
+                }
+                catch
+                {
+                    // Fall through to copy; timestamped backup already made.
+                }
+                File.Copy(tempPath, targetPath, true);
+                File.Delete(tempPath);
+            }
+            else
+            {
+                File.Move(tempPath, targetPath);
+            }
+        }
+
+        private static bool ConfirmVersionConfigMatch(eListCollection listCollection)
+        {
+            if (listCollection == null || string.IsNullOrWhiteSpace(listCollection.ConfigFile))
+            {
+                return true;
+            }
+            Match match = Regex.Match(Path.GetFileName(listCollection.ConfigFile), @"_v(\d+)\.cfg$", RegexOptions.IgnoreCase);
+            if (!match.Success)
+            {
+                return true;
+            }
+            int configVersion;
+            if (!int.TryParse(match.Groups[1].Value, out configVersion)
+                || configVersion == listCollection.Version)
+            {
+                return true;
+            }
+            DialogResult result = MessageBox.Show(
+                "Version/config mismatch!\n\nElements version: " + listCollection.Version
+                + "\nConfig file: " + Path.GetFileName(listCollection.ConfigFile)
+                + " (version " + configVersion + ")"
+                + "\n\nSaving through the wrong layout can corrupt the file. Save anyway?",
+                "FWEledit - version mismatch",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            return result == DialogResult.Yes;
+        }
+
+        private static bool ConfirmValidatorWarnings(eListCollection listCollection, Action<string, Exception> logError)
+        {
+            List<string> issues = new List<string>();
+            try
+            {
+                ElementsValidationService validator = new ElementsValidationService();
+                issues.AddRange(validator.ValidateSkills(listCollection));
+                issues.AddRange(validator.ValidateProperties(listCollection));
+                issues.AddRange(validator.ValidateTomeProperties(listCollection));
+                issues.AddRange(validator.ValidateProbabilities(listCollection));
+            }
+            catch (Exception ex)
+            {
+                if (logError != null)
+                {
+                    logError("ConfirmValidatorWarnings", ex);
+                }
+                DialogResult failResult = MessageBox.Show(
+                    "Validators could not finish: " + ex.Message + "\n\nSave anyway?",
+                    "FWEledit - validation warning",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                return failResult == DialogResult.Yes;
+            }
+            if (issues.Count == 0)
+            {
+                return true;
+            }
+            int shown = Math.Min(issues.Count, 20);
+            string text = issues.Count + " validation warning(s). First " + shown + ":\n\n"
+                + string.Join("\n", issues.GetRange(0, shown).ToArray())
+                + "\n\nSave anyway?";
+            DialogResult result = MessageBox.Show(text, "FWEledit - validation warnings",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            return result == DialogResult.Yes;
         }
     }
 }
