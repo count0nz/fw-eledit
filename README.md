@@ -1,5 +1,7 @@
 # FWEledit
 
+> **Phillip's fork** — I use this with Forsaken World 773. Always back up your elements.data and gshop files before editing, and test on a copy first. See also [Lua-Decrypt](https://github.com/count0nz/Lua-Decrypt).
+
 > A free, open-source `elements.data` editor for **Forsaken World** private servers.
 
 FWEledit lets you browse, edit, and save the binary game data tables that drive items, equipment, NPCs, monsters, skills, descriptions, and more — directly from your game installation folder. It ships with config files covering seven known server versions and handles PCK resource packages automatically.
